@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ErroApi, pedir } from '../api/cliente'
-import type { FaixaWifi, Vizinhanca } from '../api/tipos'
+import type { FaixaWifi, RedeListada, Vizinhanca } from '../api/tipos'
 import { usePeriodico } from '../composables/usePeriodico'
 import { useSessaoExpirada } from '../composables/useSessaoExpirada'
 import { haQuantoTempo } from '../formatar'
 import CartaoIndicador from './CartaoIndicador.vue'
+import GraficoCanais from './GraficoCanais.vue'
 import Indisponivel from './Indisponivel.vue'
 import Carregando from './Carregando.vue'
 import SeloEstado from './SeloEstado.vue'
@@ -21,8 +22,74 @@ const faixas = computed<FaixaWifi[]>(() => (viz.value ? [viz.value.faixa_5, viz.
 const vistas = computed(() =>
   viz.value?.vistas ?? (viz.value?.redes ?? []).map((r) => ({ ...r, sinal_medio: r.sinal, vezes: 1, buscas: 1 })),
 )
-const vistasMostradas = computed(() => (verTodas.value ? vistas.value : vistas.value.slice(0, limite)))
 const nivel = (s: number) => (s >= 60 ? 'forte' : s >= 40 ? 'média' : 'fraca')
+
+// Mesmo nome e canal pode ser mais de um rádio (o BSSID não sai da API): numera.
+const listadas = computed<RedeListada[]>(() => {
+  const vistos = new Map<string, number>()
+  return vistas.value.map((r) => {
+    const base = `${r.ssid}-${r.canal}-${r.freq_mhz}`
+    const n = vistos.get(base) ?? 0
+    vistos.set(base, n + 1)
+    return { ...r, chave: `${base}-${n}` }
+  })
+})
+
+const nomeFaixa = (r: RedeListada) => (r.freq_mhz < 3000 ? '2,4 GHz' : '5 GHz')
+const protecao = (r: RedeListada) => (r.seguranca && r.seguranca !== '--' ? r.seguranca : 'aberta')
+const protecaoFraca = (r: RedeListada) => /^(WPA1|WEP|aberta)$/.test(protecao(r))
+
+type Coluna = 'nome' | 'sinal' | 'faixa' | 'canal' | 'largura' | 'protecao' | 'ouvida'
+const colunas: { id: Coluna; rotulo: string; texto?: boolean; opcional?: boolean }[] = [
+  { id: 'nome', rotulo: 'Rede', texto: true },
+  { id: 'sinal', rotulo: 'Sinal' },
+  { id: 'faixa', rotulo: 'Faixa', texto: true },
+  { id: 'canal', rotulo: 'Canal', texto: true },
+  { id: 'largura', rotulo: 'Largura', opcional: true },
+  { id: 'protecao', rotulo: 'Proteção', texto: true, opcional: true },
+  { id: 'ouvida', rotulo: 'Ouvida', opcional: true },
+]
+const valores: Record<Coluna, (r: RedeListada) => string | number> = {
+  nome: (r) => r.ssid || 'rede oculta',
+  sinal: (r) => r.sinal_medio,
+  faixa: nomeFaixa,
+  canal: (r) => r.canal,
+  largura: (r) => r.largura_mhz,
+  protecao,
+  ouvida: (r) => r.vezes,
+}
+const ordem = ref<{ coluna: Coluna; subindo: boolean }>({ coluna: 'sinal', subindo: false })
+
+function ordenarPor(c: (typeof colunas)[number]) {
+  ordem.value =
+    ordem.value.coluna === c.id ? { coluna: c.id, subindo: !ordem.value.subindo } : { coluna: c.id, subindo: !!c.texto }
+}
+
+// Tuas redes sempre em cima, em qualquer ordem.
+const ordenadas = computed(() => {
+  const { coluna, subindo } = ordem.value
+  const valor = valores[coluna]
+  return [...listadas.value].sort((a, b) => {
+    const tua = Number(b.propria || b.conectada) - Number(a.propria || a.conectada)
+    if (tua) return tua
+    const va = valor(a)
+    const vb = valor(b)
+    const dif = typeof va === 'number' && typeof vb === 'number' ? va - vb : String(va).localeCompare(String(vb), 'pt-BR')
+    return subindo ? dif : -dif
+  })
+})
+const vistasMostradas = computed(() => (verTodas.value ? ordenadas.value : ordenadas.value.slice(0, limite)))
+const redesDaFaixa = (f: FaixaWifi) => listadas.value.filter((r) => nomeFaixa(r) === f.nome)
+
+// Destaque compartilhado entre os arcos e a tabela: apontar mostra, clicar ou tocar fixa.
+const apontada = ref<string | null>(null)
+const fixada = ref<string | null>(null)
+const destaque = computed(() => apontada.value ?? fixada.value)
+
+function fixar(chave: string) {
+  fixada.value = fixada.value === chave ? null : chave
+  if (ordenadas.value.findIndex((r) => r.chave === chave) >= limite) verTodas.value = true
+}
 
 // A busca leva ~7 s; a barra anda pelo tempo desde o início (o nmcli não informa progresso).
 const agoraMs = ref(Date.now())
@@ -57,15 +124,6 @@ async function buscar() {
 
 // Disputa usa as cores de estado do painel (com o texto ao lado, nunca só a cor).
 const tomDisputa = { pouca: 'ok', média: 'alerta', muita: 'erro' } as const
-
-function dicaCanal(c: FaixaWifi['canais'][number]) {
-  const partes = [`Canal ${c.canal}`]
-  if (c.proprio) partes.push('teu roteador')
-  if (c.redes?.length) partes.push(c.redes.join(', '))
-  else if (!c.proprio) partes.push('livre')
-  if (c.dfs) partes.push('DFS: divide com radar')
-  return partes.join(' · ')
-}
 </script>
 
 <template>
@@ -101,70 +159,102 @@ function dicaCanal(c: FaixaWifi['canais'][number]) {
           </p>
           <p class="texto">{{ f.texto }}</p>
 
-          <div class="barras" role="img" :aria-label="`Ocupação dos canais em ${f.nome}: altura = sinal do vizinho mais forte`">
-            <div
-              v-for="c in f.canais"
-              :key="c.canal"
-              class="coluna"
-              :class="{ proprio: c.proprio, dfs: c.dfs }"
-              :title="dicaCanal(c)"
-            >
-              <div class="trilho">
-                <div class="barra" :style="{ height: `${c.mais_forte}%` }"></div>
-              </div>
-              <span class="num">{{ c.canal }}</span>
-            </div>
-          </div>
-          <h4 class="sub-titulo">Comparando os canais</h4>
-          <ol class="comparacao">
-            <li v-for="c in f.comparacao" :key="c.rotulo" :class="{ melhor: c.melhor }">
-              <span class="cand-topo">
-                <strong>{{ c.rotulo }}</strong>
-                <span class="disputa" :class="tomDisputa[c.disputa]">{{ c.disputa }} disputa</span>
-                <span v-if="c.atual" class="marca">teu atual</span>
-                <span v-if="c.melhor" class="marca melhor-marca">melhor</span>
-              </span>
-              <ul v-if="c.redes.length" class="vizinhos">
-                <li v-for="r in c.redes" :key="`${r.nome}-${r.canal}`">
-                  <span class="medidor" :title="`sinal ${r.sinal}%`"><span :class="r.nivel" :style="{ width: `${r.sinal}%` }"></span></span>
-                  <span class="viz-nome">{{ r.nome }}</span>
-                  <span class="viz-sinal">{{ r.sinal }}% · {{ r.nivel }}</span>
-                </li>
-              </ul>
-              <span v-else class="motivo suave">livre de vizinhos</span>
-              <span v-if="c.perto.length" class="motivo suave">
-                + {{ c.perto.length }} em {{ c.perto.length === 1 ? 'canal vizinho que se sobrepõe' : 'canais vizinhos que se sobrepõem' }}
-                ({{ c.perto.length > 3 ? 'os mais fortes: ' : '' }}{{ c.perto.slice(0, 3).map((r) => `${r.nome} ${r.sinal}%`).join(', ') }})
-              </span>
-            </li>
-          </ol>
+          <GraficoCanais
+            :faixa="f.nome"
+            :redes="redesDaFaixa(f)"
+            :canal-atual="f.canal_atual"
+            :destaque="destaque"
+            @destacar="apontada = $event"
+            @fixar="fixar"
+          />
 
-          <p class="legenda suave">
-            Altura = sinal do vizinho mais forte no canal.
-            <span class="amostra-tua" aria-hidden="true"></span> teu canal<template v-if="f.nome === '5 GHz'"> · canais esmaecidos são DFS</template>.
-          </p>
+          <details class="detalhes-comparacao">
+            <summary>Comparando os canais</summary>
+            <ol class="comparacao">
+              <li v-for="c in f.comparacao" :key="c.rotulo" :class="{ melhor: c.melhor }">
+                <span class="cand-topo">
+                  <strong>{{ c.rotulo }}</strong>
+                  <span class="disputa" :class="tomDisputa[c.disputa]">{{ c.disputa }} disputa</span>
+                  <span v-if="c.atual" class="marca">teu atual</span>
+                  <span v-if="c.melhor" class="marca melhor-marca">melhor</span>
+                </span>
+                <ul v-if="c.redes.length" class="vizinhos">
+                  <li v-for="r in c.redes" :key="`${r.nome}-${r.canal}`">
+                    <span class="medidor" :title="`sinal ${r.sinal}%`"><span :class="r.nivel" :style="{ width: `${r.sinal}%` }"></span></span>
+                    <span class="viz-nome">{{ r.nome }}</span>
+                    <span class="viz-sinal">{{ r.sinal }}% · {{ r.nivel }}</span>
+                  </li>
+                </ul>
+                <span v-else class="motivo suave">livre de vizinhos</span>
+                <span v-if="c.perto.length" class="motivo suave">
+                  + {{ c.perto.length }} em {{ c.perto.length === 1 ? 'canal vizinho que se sobrepõe' : 'canais vizinhos que se sobrepõem' }}
+                  ({{ c.perto.length > 3 ? 'os mais fortes: ' : '' }}{{ c.perto.slice(0, 3).map((r) => `${r.nome} ${r.sinal}%`).join(', ') }})
+                </span>
+              </li>
+            </ol>
+          </details>
         </section>
       </div>
 
       <h3 class="titulo-lista">Redes por perto <span class="suave">· {{ vistas.length }} nas últimas {{ viz.buscas }} busca{{ viz.buscas === 1 ? '' : 's' }}</span></h3>
-      <ul class="redes">
-        <li v-for="r in vistasMostradas" :key="`${r.ssid}-${r.canal}-${r.freq_mhz}`" :class="{ tua: r.propria || r.conectada }">
-          <span class="medidor" :title="`sinal ${r.sinal_medio}%`"><span :class="nivel(r.sinal_medio)" :style="{ width: `${r.sinal_medio}%` }"></span></span>
-          <span class="rede-nome">
-            {{ r.ssid || 'rede oculta' }}
-            <SeloEstado v-if="r.propria || r.conectada" tom="ok" texto="tua" />
-          </span>
-          <span class="rede-canal suave">{{ r.freq_mhz < 3000 ? '2,4' : '5' }} GHz · canal {{ r.canal }}</span>
-          <span class="rede-sinal">{{ r.sinal_medio }}% <span class="suave">{{ nivel(r.sinal_medio) }}</span></span>
-          <span class="rede-vezes suave" :title="'Em quantas das últimas buscas esta rede foi ouvida'">{{ r.vezes }}/{{ r.buscas }}</span>
-        </li>
-      </ul>
+      <div class="tabela-rolagem">
+        <table class="redes">
+          <thead>
+            <tr>
+              <th
+                v-for="c in colunas"
+                :key="c.id"
+                scope="col"
+                :class="[`col-${c.id}`, { opcional: c.opcional }]"
+                :aria-sort="ordem.coluna === c.id ? (ordem.subindo ? 'ascending' : 'descending') : 'none'"
+              >
+                <button type="button" class="ordenar" @click="ordenarPor(c)">
+                  {{ c.rotulo }}<span v-if="ordem.coluna === c.id" class="seta" aria-hidden="true">{{ ordem.subindo ? '↑' : '↓' }}</span>
+                </button>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="r in vistasMostradas"
+              :key="r.chave"
+              tabindex="0"
+              :class="{ tua: r.propria || r.conectada, ativa: r.chave === destaque }"
+              @mouseenter="apontada = r.chave"
+              @mouseleave="apontada = null"
+              @focusin="apontada = r.chave"
+              @focusout="apontada = null"
+              @click="fixar(r.chave)"
+              @keydown.enter="fixar(r.chave)"
+            >
+              <td class="col-nome">
+                <span class="rede-nome">
+                  {{ r.ssid || 'rede oculta' }}
+                  <SeloEstado v-if="r.propria || r.conectada" tom="ok" texto="tua" />
+                </span>
+              </td>
+              <td class="col-sinal">
+                <span class="sinal">
+                  <span class="medidor"><span :class="nivel(r.sinal_medio)" :style="{ width: `${r.sinal_medio}%` }"></span></span>
+                  <span>{{ r.sinal_medio }}% <span class="suave">{{ nivel(r.sinal_medio) }}</span></span>
+                </span>
+              </td>
+              <td class="col-faixa">{{ nomeFaixa(r) }}</td>
+              <td class="col-canal">{{ r.canal }}</td>
+              <td class="col-largura opcional">{{ r.largura_mhz ? `${r.largura_mhz} MHz` : '—' }}</td>
+              <td class="col-protecao opcional" :class="{ 'fraca-txt': protecaoFraca(r) }">{{ protecao(r) }}</td>
+              <td class="col-ouvida opcional" title="Em quantas das últimas buscas esta rede foi ouvida">{{ r.vezes }}/{{ r.buscas }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
       <button v-if="vistas.length > limite" class="botao ver" type="button" @click="verTodas = !verTodas">
         {{ verTodas ? 'Mostrar menos' : `Ver todas as ${vistas.length}` }}
       </button>
       <p class="suave legenda-lista">
         Sinal = média das vezes em que a rede foi ouvida · “3/6” = ouvida em 3 das últimas 6 buscas (rede fraca ou
-        longe às vezes não é ouvida). <span class="fraca-txt">WPA1</span> = proteção antiga (rede do vizinho).
+        longe às vezes não é ouvida). <span class="fraca-txt">WPA1</span> = proteção antiga,
+        <span class="fraca-txt">aberta</span> = sem senha. Clique no título de uma coluna para ordenar.
       </p>
     </template>
 
@@ -172,9 +262,9 @@ function dicaCanal(c: FaixaWifi['canais'][number]) {
       Como compara: rede forte atrapalha muito mais que rede fraca, então um canal com várias redes fracas
       pode ser melhor que um com uma só forte. É uma estimativa: dá para ver o quão forte cada vizinho chega,
       mas não o quanto ele usa a internet.
-      Nome, canal e sinal são anunciados por todo roteador; nada além disso é lido. Busca a cada 30 min
-      (pausa o Wi-Fi deste PC por ~1 s). 5 GHz considera canais de 80 MHz. Trocar o canal é no painel do
-      roteador.
+      Nome, canal, largura e sinal são anunciados por todo roteador; nada além disso é lido. Busca a cada
+      30 min (pausa o Wi-Fi deste PC por ~1 s). A comparação do 5 GHz usa blocos de 80 MHz. No 2,4 GHz,
+      o lado de uma rede de 40 MHz é suposto. Trocar o canal é no painel do roteador.
     </template>
   </CartaoIndicador>
 </template>
@@ -209,9 +299,9 @@ function dicaCanal(c: FaixaWifi['canais'][number]) {
   font-size: 0.85rem;
 }
 .faixas {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
-  gap: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.75rem;
 }
 .faixa header {
   display: flex;
@@ -232,65 +322,17 @@ h3 {
   margin: 0.3rem 0 0.75rem;
   font-size: 0.9rem;
 }
-.barras {
-  display: flex;
-  gap: 3px;
-  align-items: flex-end;
-  overflow-x: auto;
-  padding-bottom: 2px;
+.detalhes-comparacao {
+  margin-top: 0.6rem;
 }
-.coluna {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 1 0 1.1rem;
-  min-width: 1.1rem;
-}
-.trilho {
-  width: 100%;
-  height: 5.5rem;
-  display: flex;
-  align-items: flex-end;
-  border-bottom: 1px solid var(--borda);
-}
-.barra {
-  width: 100%;
-  min-height: 0;
-  background: var(--serie-1);
-  border-radius: 3px 3px 0 0;
-}
-.coluna.proprio .trilho {
-  background: color-mix(in srgb, var(--serie-2) 14%, transparent);
-  border-bottom: 3px solid var(--serie-2);
-  border-radius: 3px 3px 0 0;
-}
-.coluna.dfs {
-  opacity: 0.55;
-}
-.num {
-  font-size: 0.68rem;
+.detalhes-comparacao summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
   color: var(--texto-suave);
-  font-variant-numeric: tabular-nums;
-  margin-top: 2px;
 }
-.coluna.proprio .num {
-  color: var(--texto);
-  font-weight: 700;
-}
-.legenda {
-  margin: 0.35rem 0 0;
-  font-size: 0.78rem;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.3rem;
-}
-.amostra-tua {
-  display: inline-block;
-  width: 0.9rem;
-  height: 0.6rem;
-  border-bottom: 3px solid var(--serie-2);
-  background: color-mix(in srgb, var(--serie-2) 14%, transparent);
+.detalhes-comparacao[open] summary {
+  margin-bottom: 0.4rem;
 }
 .ver {
   margin-top: 0.6rem;
@@ -303,48 +345,81 @@ h3 {
   font-weight: 400;
   font-size: 0.85rem;
 }
-.redes {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
+.tabela-rolagem {
+  margin-top: 0.5rem;
+  overflow-x: auto;
 }
-.redes li {
-  display: grid;
-  grid-template-columns: 4rem minmax(0, 1.4fr) minmax(0, 1fr) 6.5rem 2.5rem;
-  gap: 0.6rem;
-  align-items: center;
-  padding: 0.35rem 0;
-  border-bottom: 1px solid var(--borda);
+.redes {
+  width: 100%;
+  border-collapse: collapse;
   font-size: 0.88rem;
 }
-.redes li:last-child {
+.redes th {
+  padding: 0;
+  border-bottom: 1px solid var(--texto-suave);
+  text-align: left;
+  white-space: nowrap;
+}
+.ordenar {
+  padding: 0.3rem 0.6rem 0.3rem 0;
+  border: 0;
+  background: none;
+  color: var(--texto-suave);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ordenar:hover {
+  color: var(--texto);
+}
+.seta {
+  margin-left: 0.2em;
+}
+.redes td {
+  padding: 0.4rem 0.6rem 0.4rem 0;
+  border-bottom: 1px solid var(--borda);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.redes td.col-nome {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.redes tbody tr {
+  cursor: pointer;
+}
+.redes tbody tr:last-child td {
   border-bottom: 0;
 }
-.redes li.tua {
+.redes tbody tr.ativa {
+  background: var(--superficie-2);
+}
+.redes tbody tr.tua {
   font-weight: 600;
 }
 .rede-nome {
   display: flex;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
   align-items: center;
-  overflow-wrap: anywhere;
 }
-.rede-sinal,
-.rede-vezes {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
+.sinal {
+  display: grid;
+  grid-template-columns: 3.5rem 6rem;
+  align-items: center;
+  gap: 0.5rem;
 }
 @media (max-width: 640px) {
-  .redes li {
-    grid-template-columns: 3rem minmax(0, 1fr) auto;
+  .redes .opcional {
+    display: none;
   }
-  .rede-canal,
-  .rede-vezes {
-    grid-column: 2 / 4;
-    text-align: left;
-    font-size: 0.78rem;
+  .sinal {
+    grid-template-columns: 2rem auto;
+    gap: 0.35rem;
+  }
+  .sinal .suave {
+    display: none;
   }
 }
 .legenda-lista {

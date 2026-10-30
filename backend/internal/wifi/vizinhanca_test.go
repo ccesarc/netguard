@@ -267,3 +267,43 @@ func TestJuntarDuasEscutas(t *testing.T) {
 		t.Fatalf("junção: %+v", j)
 	}
 }
+
+func TestAlcanceDaRede(t *testing.T) {
+	casos := []struct {
+		canal, freq, largura, de, ate int
+	}{
+		{6, 2437, 20, 4, 8},
+		{1, 2412, 0, -1, 3}, // sem largura informada vale 20 MHz
+		{3, 2422, 40, 1, 9},
+		{11, 2462, 40, 5, 13},
+		{36, 5180, 20, 34, 38},
+		{40, 5200, 40, 34, 42},
+		{48, 5240, 80, 34, 50},
+		{112, 5560, 80, 98, 114},
+		{157, 5785, 80, 147, 163},
+		{48, 5240, 160, 34, 66},
+	}
+	for _, c := range casos {
+		de, ate := Rede{Canal: c.canal, FreqMHz: c.freq, LarguraMHz: c.largura}.alcance()
+		if de != c.de || ate != c.ate {
+			t.Errorf("canal %d, %d MHz: %d–%d, queria %d–%d", c.canal, c.largura, de, ate, c.de, c.ate)
+		}
+	}
+}
+
+func TestListaLeLarguraDaRede(t *testing.T) {
+	r := analisarLista(`*:AA\:BB\:CC\:DD\:EE\:01:MINHA_REDE_5G:48:5240 MHz:80:WPA2:80 MHz`)
+	if len(r) != 1 || r[0].LarguraMHz != 80 || r[0].CanalDe != 34 || r[0].CanalAte != 50 {
+		t.Fatalf("largura não lida: %+v", r)
+	}
+}
+
+func TestRede160OcupaDoisBlocos(t *testing.T) {
+	redes := []Rede{
+		{SSID: "TUA", BSSID: "AA:BB:CC:DD:EE:01", Canal: 52, FreqMHz: 5260, LarguraMHz: 80, Sinal: 70, Conectada: true},
+		{SSID: "VIZINHO", BSSID: "11:22:33:44:55:66", Canal: 36, FreqMHz: 5180, LarguraMHz: 160, Sinal: 80},
+	}
+	if f := Analisar5(redes); !strings.Contains(f.Texto, "VIZINHO") {
+		t.Fatalf("rede de 160 MHz no 36 também ocupa 52–64: %q", f.Texto)
+	}
+}

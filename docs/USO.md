@@ -76,19 +76,22 @@ Escolha o período no alto (1 hora até 30 dias).
 Mostra as redes Wi-Fi por perto (nome, canal e sinal, que todo roteador anuncia) e qual canal está
 mais livre, para cada faixa.
 
-- **Barras:** cada coluna é um canal; a altura é o sinal do vizinho mais forte nele. O **teu canal**
-  fica destacado em laranja. No 5 GHz, os canais esmaecidos são **DFS** (dividem espaço com radar;
-  o roteador pode pular de canal sozinho), por isso não são recomendados.
-- **Comparando os canais:** do melhor para o pior, com o motivo. Embaixo de cada canal, um vizinho
+- **Gráfico de arcos:** cada arco é uma rede. A **altura** é o sinal e a **largura** são os canais que
+  ela ocupa: uma rede de 80 MHz no canal 36 cobre do 36 ao 48. Arcos que se cruzam disputam o ar. A
+  **tua rede** fica em laranja e os vizinhos em azul. No 5 GHz, a área cinza é **DFS** (divide espaço
+  com radar; o roteador pode pular de canal sozinho), por isso não é recomendada. Passe o mouse ou
+  toque num arco para ver o nome da rede; a linha dela na tabela acende junto, e vice-versa.
+- **Comparando os canais** (clique para abrir): do melhor para o pior, com o motivo. Embaixo de cada canal, um vizinho
   por linha com a barrinha da força (vermelha = forte, 60%+; laranja = média, 40–59%; verde = fraca)
   e, no 2,4 GHz, os que estão em canais que se sobrepõem. A conta pesa **o quão forte** cada vizinho
   chega, não só quantos são: um canal com três redes médias pode ser melhor que um com uma só forte.
 - **Recomendação:** usa a média das últimas buscas (a vizinhança muda de uma busca para outra) e
   só diz "vale trocar" quando a melhora é clara. Trocar o canal é **no painel do roteador**.
 - **Limite:** dá para ver o quão alto cada vizinho "fala", não o quanto ele usa a internet.
-- **Redes por perto:** sempre aberta, uma por linha, juntando as últimas buscas (~3 h): barrinha e
-  % do sinal (média das vezes em que foi ouvida), faixa, canal e "3/6" = ouvida em 3 das últimas 6
-  buscas. Cada busca só ouve parte das redes (fraca ou longe às vezes escapa), por isso a lista junta
+- **Redes por perto:** tabela com rede, sinal (média das vezes em que foi ouvida), faixa, canal,
+  largura, proteção e "3/6" = ouvida em 3 das últimas 6 buscas. Clique no título de uma coluna para
+  ordenar; as tuas ficam sempre em cima. No celular, largura, proteção e "ouvida" saem da tabela. Junta
+  as últimas buscas (~3 h): cada busca só ouve parte das redes (fraca ou longe às vezes escapa), por isso a lista junta
   várias e cada busca escuta duas vezes seguidas.
 - A busca roda a cada 30 min e pausa o Wi-Fi deste PC por ~1 s. **Buscar agora** faz na hora.
 

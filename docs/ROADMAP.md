@@ -93,7 +93,8 @@ marcado; aparelho novo gera alerta uma vez; varredura ativa não roda sem ter si
 ## Extra — Wi-Fi da vizinhança e melhor canal ✅ (2026-10-29)
 
 **Resultado:** regra do polkit criada pelo dono (`scripts/permitir-busca-wifi.sh`); busca a cada
-30 min + "Buscar agora"; barras de ocupação por canal (teu canal em destaque, DFS esmaecido);
+30 min + "Buscar agora"; gráfico de arcos por canal com a largura real de cada rede (tua rede em
+destaque, DFS em cinza) e tabela ordenável das redes;
 comparação dos canais candidatos do melhor para o pior, **com o porquê** (quais redes, o sinal e se é
 forte, média ou fraca); recomendação pela **média das últimas 6 buscas** (uma busca só mudava de
 ideia: 18 redes numa, 23 na seguinte); lembra os rádios do próprio roteador quando um não responde.

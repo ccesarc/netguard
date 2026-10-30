@@ -274,12 +274,19 @@ export interface RedeVizinha {
   seguranca?: string
   conectada: boolean
   propria: boolean
+  largura_mhz: number
+  canal_de: number
+  canal_ate: number
 }
 
 export interface RedeVista extends RedeVizinha {
   sinal_medio: number
   vezes: number
   buscas: number
+}
+
+export interface RedeListada extends RedeVista {
+  chave: string
 }
 
 export interface OcupacaoCanal {

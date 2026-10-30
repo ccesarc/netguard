@@ -24,10 +24,41 @@ type Rede struct {
 	Seguranca string `json:"seguranca,omitempty"`
 	Conectada bool   `json:"conectada"`
 	Propria   bool   `json:"propria"` // do mesmo roteador da rede conectada (outra faixa)
+
+	LarguraMHz int `json:"largura_mhz"` // 20, 40, 80 ou 160; 0 = não informada
+	CanalDe    int `json:"canal_de"`    // bordas do espectro ocupado, na escala dos canais (5 MHz)
+	CanalAte   int `json:"canal_ate"`
 }
 
 func (r Rede) Faixa24() bool { return r.FreqMHz > 0 && r.FreqMHz < 3000 }
 func (r Rede) Faixa5() bool  { return r.FreqMHz >= 4900 && r.FreqMHz < 5900 }
+
+// alcance devolve as bordas do espectro que a rede ocupa. O CHAN do nmcli é só o
+// canal principal: uma rede de 80 MHz no 36 ocupa de 34 a 50 (canais 36 a 48).
+func (r Rede) alcance() (de, ate int) {
+	largura := max(r.LarguraMHz, 20)
+	if r.Faixa24() {
+		if largura < 40 {
+			return r.Canal - 2, r.Canal + 2
+		}
+		// O nmcli não diz para que lado vai o 2º canal: supõe para dentro da faixa.
+		if r.Canal <= 6 {
+			return r.Canal - 2, r.Canal + 6
+		}
+		return r.Canal - 6, r.Canal + 2
+	}
+	// No 5 GHz os blocos são fixos: 36, 100 e 149 abrem cada trecho.
+	base := 36
+	switch {
+	case r.Canal >= 149:
+		base = 149
+	case r.Canal >= 100:
+		base = 100
+	}
+	passo := largura / 5
+	de = base + (r.Canal-base)/passo*passo - 2
+	return de, de + passo
+}
 
 type Buscador interface {
 	Buscar(ctx context.Context, iface string) ([]Rede, error)
@@ -57,17 +88,23 @@ func (BuscadorNmcli) Buscar(ctx context.Context, iface string) ([]Rede, error) {
 		return nil, ctx.Err()
 	case <-time.After(5 * time.Second): // o resultado da busca leva alguns segundos
 	}
-	args = []string{"-t", "-f", "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"}
-	if iface != "" {
-		args = append(args, "ifname", iface)
+	// BANDWIDTH não existe em todo NetworkManager (o do Raspberry Pi pode não ter):
+	// sem ele a busca segue, só sem a largura.
+	const colunas = "IN-USE,BSSID,SSID,CHAN,FREQ,SIGNAL,SECURITY"
+	var saida []byte
+	var err error
+	for _, c := range []string{colunas + ",BANDWIDTH", colunas} {
+		args = []string{"-t", "-f", c, "dev", "wifi", "list", "--rescan", "no"}
+		if iface != "" {
+			args = append(args, "ifname", iface)
+		}
+		cmd = exec.CommandContext(ctx, "nmcli", args...)
+		cmd.Env = env
+		if saida, err = cmd.Output(); err == nil {
+			return analisarLista(string(saida)), nil
+		}
 	}
-	cmd = exec.CommandContext(ctx, "nmcli", args...)
-	cmd.Env = env
-	saida, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("nmcli list: %w", err)
-	}
-	return analisarLista(string(saida)), nil
+	return nil, fmt.Errorf("nmcli list: %w", err)
 }
 
 func analisarLista(saida string) []Rede {
@@ -82,6 +119,10 @@ func analisarLista(saida string) []Rede {
 			BSSID: strings.ToUpper(c[1]), SSID: c[2], Canal: inteiro(c[3]), FreqMHz: inteiro(c[4]),
 			Sinal: min(100, max(0, inteiro(c[5]))), Seguranca: c[6], Conectada: c[0] == "*",
 		}
+		if len(c) > 7 {
+			r.LarguraMHz = inteiro(c[7])
+		}
+		r.CanalDe, r.CanalAte = r.alcance()
 		if r.Conectada {
 			conectada = r.BSSID
 		}
@@ -297,6 +338,12 @@ func bloco5(canal int) int {
 	return -1
 }
 
+// noBloco5 diz se a rede ocupa algum canal do bloco: uma de 160 MHz pega dois.
+func noBloco5(r Rede, b int) bool {
+	de, ate := r.alcance()
+	return de < blocos5[b].ate+2 && ate > blocos5[b].de-2
+}
+
 // Analisar5 considera blocos de 80 MHz (o comum em roteador Wi-Fi 6): redes no
 // mesmo bloco disputam o ar, mesmo em canais "diferentes".
 func Analisar5(redes []Rede) Faixa {
@@ -312,7 +359,7 @@ func Analisar5(redes []Rede) Faixa {
 	pontosBloco := func(b int) float64 {
 		var p float64
 		for _, v := range vizinhos {
-			if bloco5(v.Canal) == b {
+			if noBloco5(v, b) {
 				p += peso(v.Sinal)
 			}
 		}
@@ -342,7 +389,7 @@ func Analisar5(redes []Rede) Faixa {
 		}
 		var mesmas []Rede
 		for _, v := range vizinhos {
-			if bloco5(v.Canal) == i {
+			if noBloco5(v, i) {
 				mesmas = append(mesmas, v)
 			}
 		}
@@ -375,7 +422,7 @@ func decidir(f Faixa, atual, melhor float64, vizinhos []Rede) (bool, string) {
 	}
 	var dividem []Rede
 	for _, v := range vizinhos {
-		if f.Nome == "2,4 GHz" && abs(v.Canal-f.CanalAtual) < 5 || f.Nome == "5 GHz" && bloco5(v.Canal) == bloco5(f.CanalAtual) {
+		if f.Nome == "2,4 GHz" && abs(v.Canal-f.CanalAtual) < 5 || f.Nome == "5 GHz" && bloco5(f.CanalAtual) >= 0 && noBloco5(v, bloco5(f.CanalAtual)) {
 			dividem = append(dividem, v)
 		}
 	}

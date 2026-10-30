@@ -153,9 +153,9 @@ const vizinhancaResp: Vizinhanca = {
   vizinhanca: {
     em: agoraISO,
     redes: [
-      { ssid: 'MINHA_REDE', canal: 1, freq_mhz: 2412, sinal: 95, conectada: false, propria: true, seguranca: 'WPA2' },
-      { ssid: 'Vizinho1', canal: 6, freq_mhz: 2437, sinal: 90, conectada: false, propria: false, seguranca: 'WPA2' },
-      { ssid: 'MINHA_REDE_5G', canal: 48, freq_mhz: 5240, sinal: 79, conectada: true, propria: true, seguranca: 'WPA2' },
+      { ssid: 'MINHA_REDE', canal: 1, freq_mhz: 2412, sinal: 95, conectada: false, propria: true, seguranca: 'WPA2', largura_mhz: 20, canal_de: -1, canal_ate: 3 },
+      { ssid: 'Vizinho1', canal: 6, freq_mhz: 2437, sinal: 90, conectada: false, propria: false, seguranca: 'WPA2', largura_mhz: 20, canal_de: 4, canal_ate: 8 },
+      { ssid: 'MINHA_REDE_5G', canal: 48, freq_mhz: 5240, sinal: 79, conectada: true, propria: true, seguranca: 'WPA2', largura_mhz: 80, canal_de: 34, canal_ate: 50 },
     ],
     faixa_24: {
       nome: '2,4 GHz', tua_rede: 'MINHA_REDE', canal_atual: 1, recomendado: 1, mudar: false, vizinhos: 1,
@@ -184,9 +184,9 @@ const vizinhancaResp: Vizinhanca = {
     },
     buscas: 4,
     vistas: [
-      { ssid: 'MINHA_REDE_5G', canal: 48, freq_mhz: 5240, sinal: 79, conectada: true, propria: true, seguranca: 'WPA2', sinal_medio: 79, vezes: 4, buscas: 4 },
-      { ssid: 'Vizinho1', canal: 6, freq_mhz: 2437, sinal: 90, conectada: false, propria: false, seguranca: 'WPA2', sinal_medio: 91, vezes: 4, buscas: 4 },
-      { ssid: 'longe', canal: 11, freq_mhz: 2462, sinal: 22, conectada: false, propria: false, seguranca: 'WPA2', sinal_medio: 25, vezes: 1, buscas: 4 },
+      { ssid: 'MINHA_REDE_5G', canal: 48, freq_mhz: 5240, sinal: 79, conectada: true, propria: true, seguranca: 'WPA2', largura_mhz: 80, canal_de: 34, canal_ate: 50, sinal_medio: 79, vezes: 4, buscas: 4 },
+      { ssid: 'Vizinho1', canal: 6, freq_mhz: 2437, sinal: 90, conectada: false, propria: false, seguranca: 'WPA2', largura_mhz: 20, canal_de: 4, canal_ate: 8, sinal_medio: 91, vezes: 4, buscas: 4 },
+      { ssid: 'longe', canal: 11, freq_mhz: 2462, sinal: 22, conectada: false, propria: false, seguranca: 'WPA1', largura_mhz: 40, canal_de: 5, canal_ate: 13, sinal_medio: 25, vezes: 1, buscas: 4 },
     ],
   },
 }
@@ -547,10 +547,10 @@ describe('Wi-Fi da vizinhança', () => {
     expect(card.text()).toContain('Vale trocar para o 36')
     expect(card.text()).toContain('Canal bom')
     expect(card.text()).toContain('Canal 1 está livre de vizinhos. Não mexa.')
-    const proprios = card.findAll('.coluna.proprio').map((c) => c.find('.num').text())
-    expect(proprios).toEqual(['48', '1'])
-    expect(card.find('.coluna[title^="Canal 6"]').attributes('title')).toContain('Vizinho1 (90%)')
-    expect(card.findAll('.coluna.dfs').length).toBe(1)
+    expect(card.findAll('.canal.atual').map((c) => c.text())).toEqual(['48', '1'])
+    expect(card.findAll('.arco.tua').length).toBe(1)
+    expect(card.find('.arco.tua title').text()).toBe('MINHA_REDE_5G: 79%, canal 48, 80 MHz')
+    expect(card.findAll('.dfs').length).toBe(2)
     w.unmount()
   })
 
@@ -570,19 +570,49 @@ describe('Wi-Fi da vizinhança', () => {
     w.unmount()
   })
 
-  it('lista os vizinhos sempre aberta, com o sinal e em quantas buscas apareceram', async () => {
+  it('lista as redes em tabela, com as tuas em cima', async () => {
     api(padrao)
     const { w } = await montar(Internet)
-    const linhas = w.findAll('.redes li')
+    expect(w.findAll('.redes th').map((t) => t.text())).toEqual(['Rede', 'Sinal↓', 'Faixa', 'Canal', 'Largura', 'Proteção', 'Ouvida'])
+    const linhas = w.findAll('.redes tbody tr')
     expect(linhas.length).toBe(3)
     expect(linhas[0].classes()).toContain('tua')
     expect(linhas[1].text()).toContain('Vizinho1')
     expect(linhas[1].text()).toContain('91% forte')
-    expect(linhas[1].text()).toContain('2,4 GHz · canal 6')
-    expect(linhas[2].text()).toContain('25% fraca')
+    expect(linhas[1].find('.col-faixa').text()).toBe('2,4 GHz')
+    expect(linhas[1].find('.col-canal').text()).toBe('6')
+    expect(linhas[2].find('.col-largura').text()).toBe('40 MHz')
+    expect(linhas[2].find('.col-protecao').classes()).toContain('fraca-txt')
     expect(linhas[2].text()).toContain('1/4')
     expect(linhas[1].find('.medidor span').classes()).toContain('forte')
     expect(w.text()).toContain('3 redes por perto')
+    w.unmount()
+  })
+
+  it('ordena pela coluna clicada e mantém as tuas em cima', async () => {
+    api(padrao)
+    const { w } = await montar(Internet)
+    const nomes = () => w.findAll('.redes tbody tr .col-nome').map((l) => l.text())
+    await w.find('.redes .col-nome button').trigger('click')
+    expect(nomes()).toEqual(['MINHA_REDE_5G tua', 'longe', 'Vizinho1'])
+    expect(w.find('.redes .col-nome').attributes('aria-sort')).toBe('ascending')
+    await w.find('.redes .col-nome button').trigger('click')
+    expect(nomes()).toEqual(['MINHA_REDE_5G tua', 'Vizinho1', 'longe'])
+    w.unmount()
+  })
+
+  it('apontar uma linha destaca o arco da rede, e clicar no arco fixa a linha', async () => {
+    api(padrao)
+    const { w } = await montar(Internet)
+    const faixa24 = w.findAll('.faixa')[1]
+    await w.findAll('.redes tbody tr')[1].trigger('mouseenter')
+    expect(faixa24.find('.arco.ativo title').text()).toContain('Vizinho1')
+    expect(faixa24.findAll('.arco.apagado').length).toBe(1)
+    expect(faixa24.find('.leitura').text()).toContain('Vizinho1 · 91% · canal 6 · 20 MHz')
+    await w.findAll('.redes tbody tr')[1].trigger('mouseleave')
+    expect(faixa24.find('.arco.ativo').exists()).toBe(false)
+    await faixa24.findAll('.arco')[1].trigger('click')
+    expect(w.findAll('.redes tbody tr')[2].classes()).toContain('ativa')
     w.unmount()
   })
 
