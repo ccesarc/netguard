@@ -1,4 +1,4 @@
-# Análise: riscos e limitações
+	# Análise: riscos e limitações
 
 Feita em 2026-10-29, olhando o pedido ([ESPECIFICACAO.md](ESPECIFICACAO.md)), este PC e os outros
 projetos do dono.
